@@ -4,11 +4,13 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { Plus, Users, Download, Trash2, ExternalLink, Calendar as CalendarIcon, Clock, Tag, Pause, Play, Trophy, LayoutGrid } from 'lucide-react';
 import { API_URL } from '../apiConfig';
+import { Toasts, useToast } from '../components/Toast';
 
 const OrganizerDashboard = () => {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const { toasts, pushToast, removeToast } = useToast();
   const [events, setEvents] = useState([]);
   const [activeTab, setActiveTab] = useState(null); // null = welcome state
 
@@ -40,6 +42,8 @@ const OrganizerDashboard = () => {
   const [imagePreview, setImagePreview] = useState(null);
   const [showWinnersModal, setShowWinnersModal] = useState(false);
   const [selectedEventForWinners, setSelectedEventForWinners] = useState(null);
+  const [showRejectionModal, setShowRejectionModal] = useState(false);
+  const [rejectionDetails, setRejectionDetails] = useState({ title: '', reason: '' });
   const [winnerEntries, setWinnerEntries] = useState([
     { name: '', position: 1 },
     { name: '', position: 2 },
@@ -157,14 +161,14 @@ const OrganizerDashboard = () => {
 
   const fetchAllEvents = async () => {
     try {
-      const res = await axios.get(`${API_URL}/api/events?college=${user.collegeName}`);
-      // Filter events to only show those organized by current user
-      const myEvents = res.data.filter(event => 
-        event.organizer === user._id || event.organizer?._id === user._id
-      );
-      setEvents(myEvents);
+      const config = {
+        headers: { Authorization: `Bearer ${user.token}` }
+      };
+      const res = await axios.get(`${API_URL}/api/events/mine`, config);
+      setEvents(res.data);
     } catch (err) {
       console.error(err);
+      pushToast('Failed to load your events', 'error');
     }
   };
 
@@ -181,6 +185,7 @@ const OrganizerDashboard = () => {
       await axios.post(`${API_URL}/api/events`, formData, config);
       setShowModal(false);
       fetchAllEvents(); // Refresh events list
+      pushToast('Event created and sent for admin approval', 'success');
       setFormData({ // Reset form data
         name: '',
         level: 'institute',
@@ -201,7 +206,7 @@ const OrganizerDashboard = () => {
       setImagePreview(null);
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.message || 'Failed to create event');
+      pushToast(err.response?.data?.message || 'Failed to create event', 'error');
     }
   };
 
@@ -213,9 +218,10 @@ const OrganizerDashboard = () => {
         };
         await axios.delete(`${API_URL}/api/events/${eventId}`, config);
         fetchAllEvents(); // Refresh after delete
+        pushToast('Event deleted', 'success');
       } catch (err) {
         console.error('Delete Error:', err);
-        alert(err.response?.data?.message || 'Failed to delete event');
+        pushToast(err.response?.data?.message || 'Failed to delete event', 'error');
       }
     }
   };
@@ -227,9 +233,10 @@ const OrganizerDashboard = () => {
       };
       await axios.put(`${API_URL}/api/events/${eventId}/pause`, {}, config);
       fetchAllEvents(); // Refresh list
+      pushToast('Event updated', 'success');
     } catch (err) {
       console.error('Toggle Pause Error:', err);
-      alert(err.response?.data?.message || 'Failed to update event status');
+      pushToast(err.response?.data?.message || 'Failed to update event status', 'error');
     }
   };
 
@@ -329,6 +336,7 @@ const OrganizerDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
+      <Toasts toasts={toasts} onRemove={removeToast} />
       {/* Navigation Tabs */}
       <div className="flex justify-center gap-6 mb-12 bg-white p-2.5 rounded-2xl shadow-sm border border-gray-100 w-fit mx-auto">
         <button
@@ -419,6 +427,7 @@ const OrganizerDashboard = () => {
                     <th className="px-6 py-4">Organizer</th>
                     <th className="px-6 py-4">Date & Time</th>
                     <th className="px-6 py-4">Level & Category</th>
+                    <th className="px-6 py-4">Status</th>
                     <th className="px-6 py-4">Registrations</th>
                     <th className="px-6 py-4">Actions</th>
                   </tr>
@@ -499,6 +508,33 @@ const OrganizerDashboard = () => {
                         </div>
                       </td>
                       <td className="px-6 py-4">
+                        <div className="flex flex-col gap-2">
+                          <span
+                            className={`w-fit px-3 py-1 rounded-full text-xs font-black uppercase tracking-wide ${
+                              (event.status || 'approved') === 'approved'
+                                ? 'bg-green-50 text-green-700'
+                                : (event.status || 'approved') === 'rejected'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {event.status || 'approved'}
+                          </span>
+                          {(event.status || 'approved') === 'rejected' && event.rejectionReason && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectionDetails({ title: event.name, reason: event.rejectionReason });
+                                setShowRejectionModal(true);
+                              }}
+                              className="text-[10px] font-black uppercase tracking-tighter text-red-600 hover:text-red-700 bg-red-50 px-2 py-1 rounded-lg w-fit"
+                            >
+                              View Reason
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4">
                         <div className="flex flex-col gap-1">
                           <div className={`flex items-center gap-2 font-black ${
                             event.registrationLimit > 0 && event.registrations.length >= event.registrationLimit 
@@ -570,6 +606,38 @@ const OrganizerDashboard = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRejectionModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className="bg-white rounded-[2rem] w-full max-w-lg shadow-2xl p-6 animate-in fade-in zoom-in duration-200">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-black text-gray-900">Rejection Reason</h3>
+                <p className="text-sm text-gray-500 mt-1 font-medium">{rejectionDetails.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRejectionModal(false)}
+                className="p-2 rounded-xl text-gray-500 hover:bg-gray-50 transition"
+              >
+                <Plus className="w-5 h-5 rotate-45" />
+              </button>
+            </div>
+            <div className="mt-4 bg-gray-50 border border-gray-100 rounded-2xl p-4 text-sm text-gray-700 leading-relaxed">
+              {rejectionDetails.reason}
+            </div>
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowRejectionModal(false)}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-black hover:bg-blue-700 transition"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

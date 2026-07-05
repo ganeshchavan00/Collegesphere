@@ -4,14 +4,18 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { Building2, Users, Calendar, ShieldAlert, Trash2, CheckCircle, XCircle, ShieldCheck, LayoutGrid, Download, Trophy, User, Plus, History, Mail, Phone, CalendarDays, Clock } from 'lucide-react';
 import { API_URL } from '../apiConfig';
+import { Toasts, useToast } from '../components/Toast';
 
 const AdminDashboard = () => {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const { toasts, pushToast, removeToast } = useToast();
   const [data, setData] = useState([]);
   const [allEvents, setAllEvents] = useState([]);
+  const [pendingEvents, setPendingEvents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingPending, setLoadingPending] = useState(false);
   const [activeTab, setActiveTab] = useState(null); // null = welcome state with big logo
 
   useEffect(() => {
@@ -30,6 +34,15 @@ const AdminDashboard = () => {
   const [selectedEventForParticipants, setSelectedEventForParticipants] = useState(null);
   const [participants, setParticipants] = useState([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [selectedPendingEvent, setSelectedPendingEvent] = useState(null);
+
+  const [departments, setDepartments] = useState([]);
+  const [selectedDepartment, setSelectedDepartment] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [students, setStudents] = useState([]);
+  const [loadingStudents, setLoadingStudents] = useState(false);
 
   const handleViewParticipants = async (event) => {
     setSelectedEventForParticipants(event);
@@ -70,25 +83,124 @@ const AdminDashboard = () => {
 
   const fetchAllEvents = async () => {
     try {
-      const res = await axios.get(`${API_URL}/api/events`);
+      const config = {
+        headers: { Authorization: `Bearer ${user.token}` }
+      };
+      const res = await axios.get(`${API_URL}/api/admin/events`, config);
       setAllEvents(res.data);
     } catch (err) {
       console.error(err);
+      pushToast('Failed to load events', 'error');
+    }
+  };
+
+  const fetchPendingEvents = async () => {
+    setLoadingPending(true);
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const res = await axios.get(`${API_URL}/api/admin/events/pending`, config);
+      setPendingEvents(res.data);
+    } catch (err) {
+      console.error(err);
+      pushToast('Failed to load pending events', 'error');
+    } finally {
+      setLoadingPending(false);
+    }
+  };
+
+  const handleApproveEvent = async (id) => {
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      await axios.put(`${API_URL}/api/admin/events/${id}/approve`, {}, config);
+      pushToast('Event approved', 'success');
+      fetchPendingEvents();
+      if (activeTab === 'events') fetchAllEvents();
+      if (activeTab === 'admin') fetchAdminData();
+    } catch (err) {
+      pushToast(err.response?.data?.message || 'Failed to approve event', 'error');
+    }
+  };
+
+  const handleOpenReject = (event) => {
+    setSelectedPendingEvent(event);
+    setRejectReason('');
+    setShowRejectModal(true);
+  };
+
+  const handleRejectEvent = async () => {
+    if (!selectedPendingEvent) return;
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      await axios.put(`${API_URL}/api/admin/events/${selectedPendingEvent._id}/reject`, { rejectionReason: rejectReason }, config);
+      pushToast('Event rejected', 'success');
+      setShowRejectModal(false);
+      setSelectedPendingEvent(null);
+      fetchPendingEvents();
+      if (activeTab === 'events') fetchAllEvents();
+      if (activeTab === 'admin') fetchAdminData();
+    } catch (err) {
+      pushToast(err.response?.data?.message || 'Failed to reject event', 'error');
+    }
+  };
+
+  const fetchDepartments = async () => {
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const res = await axios.get(`${API_URL}/api/admin/departments`, config);
+      setDepartments(res.data || []);
+    } catch (err) {
+      console.error(err);
+      pushToast('Failed to load departments', 'error');
+    }
+  };
+
+  const fetchStudents = async (department, search) => {
+    if (!department) return;
+    setLoadingStudents(true);
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const params = new URLSearchParams();
+      params.set('department', department);
+      if (search && search.trim() !== '') params.set('search', search.trim());
+      const res = await axios.get(`${API_URL}/api/admin/students?${params.toString()}`, config);
+      setStudents(res.data || []);
+    } catch (err) {
+      console.error(err);
+      pushToast('Failed to load students', 'error');
+    } finally {
+      setLoadingStudents(false);
     }
   };
 
   useEffect(() => {
     if (activeTab === 'admin') fetchAdminData();
     if (activeTab === 'events') fetchAllEvents();
+    if (activeTab === 'admin') fetchPendingEvents();
+    if (activeTab === 'students') {
+      fetchDepartments();
+      setSelectedDepartment('');
+      setStudentSearch('');
+      setStudents([]);
+    }
   }, [user, activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'students') return;
+    if (!selectedDepartment) return;
+    const handle = window.setTimeout(() => {
+      fetchStudents(selectedDepartment, studentSearch);
+    }, 300);
+    return () => window.clearTimeout(handle);
+  }, [activeTab, selectedDepartment, studentSearch]);
 
   const handleApprove = async (id) => {
     try {
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       await axios.put(`${API_URL}/api/admin/approve-organizer/${id}`, {}, config);
       fetchAdminData();
+      pushToast('Organizer approved', 'success');
     } catch (err) {
-      alert('Failed to approve organizer');
+      pushToast('Failed to approve organizer', 'error');
     }
   };
 
@@ -98,8 +210,12 @@ const AdminDashboard = () => {
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       await axios.delete(`${API_URL}/api/admin/user/${id}`, config);
       fetchAdminData();
+      if (activeTab === 'students' && selectedDepartment) {
+        fetchStudents(selectedDepartment, studentSearch);
+      }
+      pushToast('User deleted', 'success');
     } catch (err) {
-      alert('Failed to delete user');
+      pushToast('Failed to delete user', 'error');
     }
   };
 
@@ -110,8 +226,10 @@ const AdminDashboard = () => {
       await axios.delete(`${API_URL}/api/admin/event/${id}`, config);
       if (activeTab === 'admin') fetchAdminData();
       if (activeTab === 'events') fetchAllEvents();
+      if (activeTab === 'admin') fetchPendingEvents();
+      pushToast('Event deleted', 'success');
     } catch (err) {
-      alert('Failed to delete event');
+      pushToast('Failed to delete event', 'error');
     }
   };
 
@@ -210,6 +328,7 @@ const AdminDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
+      <Toasts toasts={toasts} onRemove={removeToast} />
       {/* Navigation Tabs */}
       <div className="flex justify-center gap-6 mb-12 bg-white p-2.5 rounded-2xl shadow-sm border border-gray-100 w-fit mx-auto">
         <button
@@ -233,6 +352,17 @@ const AdminDashboard = () => {
         >
           <ShieldCheck className="w-6 h-6" />
           Admin
+        </button>
+        <button
+          onClick={() => setActiveTab('students')}
+          className={`flex items-center gap-2 px-10 py-4 rounded-xl font-black text-lg transition-all ${
+            activeTab === 'students'
+              ? 'bg-blue-600 text-white shadow-lg shadow-blue-200'
+              : 'text-[#003B5C] hover:bg-gray-50 hover:text-blue-600'
+          }`}
+        >
+          <Users className="w-6 h-6" />
+          Students
         </button>
       </div>
 
@@ -270,6 +400,15 @@ const AdminDashboard = () => {
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute top-4 right-4 flex flex-col gap-1 items-end">
+                    <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase ${
+                      (event.status || 'approved') === 'approved'
+                        ? 'bg-green-500/90 backdrop-blur text-white'
+                        : (event.status || 'approved') === 'rejected'
+                          ? 'bg-red-500/90 backdrop-blur text-white'
+                          : 'bg-amber-500/90 backdrop-blur text-white'
+                    }`}>
+                      {event.status || 'approved'}
+                    </span>
                     <span className="bg-white/90 backdrop-blur px-3 py-1 rounded-full text-[10px] font-bold text-blue-600 uppercase">
                       {event.level}
                     </span>
@@ -395,6 +534,82 @@ const AdminDashboard = () => {
               <h1 className="text-3xl font-bold text-gray-900">Admin Command Center</h1>
               <p className="text-gray-500 mt-1 font-medium italic">Global management of organizers and students.</p>
             </div>
+          </div>
+
+          <div className="bg-white rounded-[2rem] shadow-sm border border-gray-100 overflow-hidden mb-10">
+            <div className="p-6 border-b border-gray-50 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <ShieldAlert className="w-6 h-6 text-amber-500" />
+                <div>
+                  <h2 className="text-lg font-black text-gray-900 uppercase tracking-tight">Pending Events</h2>
+                  <p className="text-sm text-gray-500 font-medium">Approve or reject newly created events.</p>
+                </div>
+              </div>
+              <div className="text-sm font-black text-gray-700 bg-gray-50 px-4 py-2 rounded-xl">
+                {pendingEvents.length}
+              </div>
+            </div>
+
+            {loadingPending ? (
+              <div className="p-6">
+                <div className="h-24 bg-gray-50 rounded-2xl animate-pulse border border-gray-100" />
+              </div>
+            ) : pendingEvents.length === 0 ? (
+              <div className="p-10 text-center">
+                <p className="text-gray-500 font-semibold">No pending events right now.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider font-bold">
+                    <tr>
+                      <th className="px-6 py-4">Event</th>
+                      <th className="px-6 py-4">Organizer</th>
+                      <th className="px-6 py-4">Date</th>
+                      <th className="px-6 py-4">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50">
+                    {pendingEvents.map((e) => (
+                      <tr key={e._id} className="hover:bg-gray-50 transition">
+                        <td className="px-6 py-4">
+                          <div className="font-bold text-gray-900">{e.name}</div>
+                          <div className="text-xs text-gray-400">{e.level}{e.level === 'department' && e.department ? ` • ${e.department}` : ''}</div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="text-sm font-medium text-gray-800">{e.organizer?.name}</div>
+                          <div className="text-xs text-gray-400">{e.organizer?.email}</div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="text-sm font-semibold text-gray-700">
+                            {e.date ? new Date(e.date).toLocaleDateString('en-GB') : '—'}
+                          </div>
+                          <div className="text-xs text-gray-400">{e.time || ''}</div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleApproveEvent(e._id)}
+                              className="px-4 py-2 rounded-xl bg-green-600 text-white font-black text-sm hover:bg-green-700 transition"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReject(e)}
+                              className="px-4 py-2 rounded-xl bg-red-600 text-white font-black text-sm hover:bg-red-700 transition"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {loading ? (
@@ -628,6 +843,157 @@ const AdminDashboard = () => {
               <p className="text-gray-500">No data available yet.</p>
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === 'students' && (
+        <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+          <div className="mb-10 flex items-center gap-6">
+            <img src="/logo.png" alt="CollegeSphere Logo" className="h-16 w-auto drop-shadow-sm" />
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900">Students</h1>
+              <p className="text-gray-500 mt-1 font-medium">Select a department, then search and manage students.</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-[2rem] shadow-sm border border-gray-100 overflow-hidden">
+            <div className="p-6 border-b border-gray-50">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Department</label>
+                  <select
+                    value={selectedDepartment}
+                    onChange={(e) => setSelectedDepartment(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition font-semibold text-gray-800"
+                  >
+                    <option value="">Select Department</option>
+                    {departments.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Search</label>
+                  <input
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    disabled={!selectedDepartment}
+                    placeholder={selectedDepartment ? 'Search by name, email, or roll no' : 'Select a department first'}
+                    className={`w-full px-4 py-3 border rounded-xl outline-none transition font-semibold ${
+                      selectedDepartment
+                        ? 'bg-gray-50 border-gray-100 focus:ring-2 focus:ring-blue-500 text-gray-800'
+                        : 'bg-gray-100 border-gray-100 text-gray-400 cursor-not-allowed'
+                    }`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {!selectedDepartment ? (
+              <div className="p-14 text-center">
+                <p className="text-gray-500 font-semibold">Choose a department to view students.</p>
+              </div>
+            ) : loadingStudents ? (
+              <div className="p-10 flex flex-col items-center justify-center">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+                <p className="text-gray-500 mt-4 font-medium">Loading students...</p>
+              </div>
+            ) : students.length === 0 ? (
+              <div className="p-14 text-center">
+                <p className="text-gray-500 font-semibold">No students found.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider font-bold">
+                    <tr>
+                      <th className="px-6 py-4">Name</th>
+                      <th className="px-6 py-4">Email</th>
+                      <th className="px-6 py-4">Department</th>
+                      <th className="px-6 py-4">Year</th>
+                      <th className="px-6 py-4">Role</th>
+                      <th className="px-6 py-4">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50">
+                    {students.map((s) => (
+                      <tr key={s._id} className="hover:bg-gray-50 transition">
+                        <td className="px-6 py-4 font-bold text-gray-900">{s.name}</td>
+                        <td className="px-6 py-4 text-sm text-gray-600 font-medium">{s.email}</td>
+                        <td className="px-6 py-4">
+                          <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wide bg-blue-50 text-blue-700">
+                            {s.studentDetails?.branch || '—'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-sm text-gray-600 font-medium">{s.studentDetails?.year || '—'}</td>
+                        <td className="px-6 py-4">
+                          <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wide bg-gray-100 text-gray-600">
+                            {s.role}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(s._id)}
+                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition"
+                            title="Delete Student"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showRejectModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className="bg-white rounded-[2rem] w-full max-w-lg shadow-2xl p-6 animate-in fade-in zoom-in duration-200">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-black text-gray-900">Reject Event</h3>
+                <p className="text-sm text-gray-500 mt-1 font-medium">{selectedPendingEvent?.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRejectModal(false)}
+                className="p-2 rounded-xl text-gray-500 hover:bg-gray-50 transition"
+              >
+                <Plus className="w-5 h-5 rotate-45" />
+              </button>
+            </div>
+            <div className="mt-4">
+              <label className="block text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Rejection Reason</label>
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                rows={4}
+                className="w-full px-4 py-3 bg-gray-50 border border-gray-100 rounded-xl focus:ring-2 focus:ring-red-500 outline-none transition font-medium text-gray-800 resize-none"
+                placeholder="Write a short reason (required)"
+              />
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowRejectModal(false)}
+                className="px-5 py-2.5 rounded-xl bg-gray-100 text-gray-700 font-black hover:bg-gray-200 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleRejectEvent}
+                className="px-5 py-2.5 rounded-xl bg-red-600 text-white font-black hover:bg-red-700 transition"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

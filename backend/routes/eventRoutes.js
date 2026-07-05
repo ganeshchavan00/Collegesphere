@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   createEvent,
   getEvents,
+  getMyEvents,
   enrollEvent,
   getRegistrations,
   deleteEvent,
@@ -15,6 +16,8 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 router.route('/')
   .get(getEvents)
   .post(protect, authorize('organizer', 'admin'), createEvent);
+
+router.get('/mine', protect, authorize('organizer', 'admin'), getMyEvents);
 
 router.route('/:id')
   .delete(protect, authorize('organizer', 'admin'), deleteEvent);

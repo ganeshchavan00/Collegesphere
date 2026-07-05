@@ -57,6 +57,14 @@ const eventSchema = mongoose.Schema(
       type: String,
       required: true,
     },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      default: 'pending',
+    },
+    rejectionReason: {
+      type: String,
+    },
     isGroupEvent: {
       type: Boolean,
       default: false,

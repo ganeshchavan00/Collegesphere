@@ -39,6 +39,7 @@ const createEvent = async (req, res) => {
     photo,
     date,
     time,
+    status: 'pending',
     isGroupEvent: isGroupEvent || false,
     minTeamSize: isGroupEvent ? parseInt(minTeamSize) : undefined,
     maxTeamSize: isGroupEvent ? parseInt(maxTeamSize) : undefined,
@@ -60,6 +61,7 @@ const getEvents = async (req, res) => {
 
   if (level) query.level = level;
   if (college) query.college = college;
+  query.$or = [{ status: 'approved' }, { status: { $exists: false } }];
 
   const events = await Event.find(query)
     .populate('organizer', 'name email organizerDetails')
@@ -67,6 +69,22 @@ const getEvents = async (req, res) => {
     .populate('registrations.teamLeader', 'name studentDetails email')
     .populate('registrations.teamMembers.student', 'name studentDetails email');
   
+  res.json(events);
+};
+
+// @desc    Get organizer's events (all statuses)
+// @route   GET /api/events/mine
+// @access  Private (Organizer)
+const getMyEvents = async (req, res) => {
+  const query = { organizer: req.user._id };
+
+  const events = await Event.find(query)
+    .populate('organizer', 'name email organizerDetails')
+    .populate('registrations.student', 'name studentDetails email')
+    .populate('registrations.teamLeader', 'name studentDetails email')
+    .populate('registrations.teamMembers.student', 'name studentDetails email')
+    .sort({ createdAt: -1 });
+
   res.json(events);
 };
 
@@ -79,6 +97,10 @@ const enrollEvent = async (req, res) => {
 
   if (!event) {
     return res.status(404).json({ message: 'Event not found' });
+  }
+
+  if (event.status && event.status !== 'approved') {
+    return res.status(403).json({ message: 'Event is not open for registration' });
   }
 
   // Check deadline
@@ -181,6 +203,10 @@ const unenrollEvent = async (req, res) => {
 
   if (!event) {
     return res.status(404).json({ message: 'Event not found' });
+  }
+
+  if (event.status && event.status !== 'approved') {
+    return res.status(403).json({ message: 'Event is not open for registration' });
   }
 
   // Check deadline
@@ -318,6 +344,7 @@ const updateWinners = async (req, res) => {
 module.exports = {
   createEvent,
   getEvents,
+  getMyEvents,
   enrollEvent,
   getRegistrations,
   deleteEvent,
